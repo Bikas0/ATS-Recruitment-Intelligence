@@ -23,12 +23,13 @@ app.use(express.static(path.join(__dirname, "public")));
 // ─────────────────────────────────────────────────────────────────────────────
 // Groq API caller
 // ─────────────────────────────────────────────────────────────────────────────
-async function groqChat({ systemPrompt, userPrompt, maxTokens = 1500, temperature = 0.0 }) {
+async function groqChat({ systemPrompt, userPrompt, maxTokens = 1500, temperature = 0.0, apiKey }) {
+  const key = apiKey || GROQ_API_KEY;
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type":  "application/json",
-      "Authorization": `Bearer ${GROQ_API_KEY}`,
+      "Authorization": `Bearer ${key}`,
     },
     body: JSON.stringify({
       model:       MODEL,
@@ -209,7 +210,8 @@ app.get("/api/health", (_req, res) => {
 // POST /api/shortlist
 // ─────────────────────────────────────────────────────────────────────────────
 app.post("/api/shortlist", upload.single("cv"), async (req, res) => {
-  if (!GROQ_API_KEY) return res.status(500).json({ detail: "GROQ_API_KEY not set." });
+  const requestKey = req.headers["x-groq-api-key"] || GROQ_API_KEY;
+  if (!requestKey) return res.status(500).json({ detail: "Groq API key not provided. Please log in again and enter your API key." });
 
   const { jd_text, threshold: thresholdRaw } = req.body;
   const threshold = parseInt(thresholdRaw ?? 70);
@@ -233,7 +235,7 @@ app.post("/api/shortlist", upload.single("cv"), async (req, res) => {
     return res.status(422).json({ detail: "Could not extract text — PDF may be scanned or image-based." });
 
   try {
-    const raw      = await groqChat({ systemPrompt: CV_SYSTEM_PROMPT, userPrompt: buildCVPrompt(jd_text, cvText), maxTokens: 1500, temperature: 0.0 });
+    const raw      = await groqChat({ systemPrompt: CV_SYSTEM_PROMPT, userPrompt: buildCVPrompt(jd_text, cvText), maxTokens: 1500, temperature: 0.0, apiKey: requestKey });
     const data     = JSON.parse(cleanJSON(raw));
     const atsData  = data.ats || {};
     const atsScore = calculateATSScore(atsData);
@@ -283,13 +285,14 @@ app.post("/api/shortlist", upload.single("cv"), async (req, res) => {
 // POST /api/generate-questions
 // ─────────────────────────────────────────────────────────────────────────────
 app.post("/api/generate-questions", upload.none(), async (req, res) => {
-  if (!GROQ_API_KEY) return res.status(500).json({ detail: "GROQ_API_KEY not set." });
+  const requestKey = req.headers["x-groq-api-key"] || GROQ_API_KEY;
+  if (!requestKey) return res.status(500).json({ detail: "Groq API key not provided. Please log in again and enter your API key." });
 
   const jd_text = req.body.jd_text || "";
   if (!jd_text.trim()) return res.status(422).json({ detail: "Job description cannot be empty." });
 
   try {
-    const raw  = await groqChat({ systemPrompt: QUESTION_SYSTEM_PROMPT, userPrompt: buildQuestionPrompt(jd_text), maxTokens: 4096, temperature: 0.6 });
+    const raw  = await groqChat({ systemPrompt: QUESTION_SYSTEM_PROMPT, userPrompt: buildQuestionPrompt(jd_text), maxTokens: 4096, temperature: 0.6, apiKey: requestKey });
     const data = JSON.parse(cleanJSON(raw));
 
     const easyRaw   = (data.easy   || []).slice(0, 5);

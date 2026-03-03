@@ -5,9 +5,13 @@ if (!sessionStorage.getItem("ats_token")) {
   window.location.replace("/login");
 }
 
+/* ── Groq API key (set at login, sent with every AI request) ─────────────── */
+const GROQ_API_KEY = sessionStorage.getItem("groq_api_key") || "";
+
 /* ── Logout ──────────────────────────────────────────────────────────────────── */
 function logout() {
   sessionStorage.removeItem("ats_token");
+  sessionStorage.removeItem("groq_api_key");
   window.location.replace("/login");
 }
 
@@ -140,7 +144,11 @@ runBtn.addEventListener("click", async () => {
   form.append("cv", selectedFile, selectedFile.name);
 
   try {
-    const res = await fetch("/api/shortlist", { method: "POST", body: form });
+    const res = await fetch("/api/shortlist", {
+      method: "POST",
+      headers: { "x-groq-api-key": GROQ_API_KEY },
+      body: form,
+    });
     if (!res.ok) {
       const err = await res.text();
       throw new Error(`API error ${res.status}: ${err}`);
@@ -736,7 +744,11 @@ window.openExam = async function openExam(candidateName) {
   try {
     const fd = new FormData();
     fd.append("jd_text", jdText);
-    const res  = await fetch("/api/generate-questions", { method: "POST", body: fd });
+    const res  = await fetch("/api/generate-questions", {
+      method: "POST",
+      headers: { "x-groq-api-key": GROQ_API_KEY },
+      body: fd,
+    });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `HTTP ${res.status}`);
