@@ -179,13 +179,47 @@ Produce all 5 easy (ids 1-5), all 5 medium (ids 6-10), and all 5 hard (ids 11-15
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// JSON cleaner (strips markdown fences the LLM sometimes adds)
+// Robust JSON cleaner — handles markdown fences, preamble, control chars,
+// truncated arrays, and common LLM formatting mistakes
 // ─────────────────────────────────────────────────────────────────────────────
 function cleanJSON(raw) {
-  return raw
-    .replace(/^```(?:json)?\n?/i, "")
-    .replace(/\n?```$/,           "")
+  // 1. Strip markdown code fences anywhere in the string
+  let s = raw
+    .replace(/```(?:json)?\s*/gi, "")
+    .replace(/```/g, "")
     .trim();
+
+  // 2. Extract the outermost { ... } block (ignore any preamble/postamble text)
+  const start = s.indexOf("{");
+  const end   = s.lastIndexOf("}");
+  if (start !== -1 && end > start) {
+    s = s.slice(start, end + 1);
+  }
+
+  // 3. Remove ASCII control characters that are illegal inside JSON strings
+  //    (keep \t \n \r which JSON.parse handles fine)
+  s = s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+
+  // 4. Replace literal (unescaped) newlines/tabs inside string values with spaces
+  //    Walk char-by-char to only fix inside quoted strings
+  let result = "";
+  let inString = false;
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "\\" && inString) {
+      result += ch + (s[i + 1] || "");
+      i += 2;
+      continue;
+    }
+    if (ch === '"') { inString = !inString; result += ch; i++; continue; }
+    if (inString && (ch === "\n" || ch === "\r")) { result += " "; i++; continue; }
+    if (inString && ch === "\t") { result += " "; i++; continue; }
+    result += ch;
+    i++;
+  }
+
+  return result.trim();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -291,36 +325,64 @@ app.post("/api/generate-questions", upload.none(), async (req, res) => {
   const jd_text = req.body.jd_text || "";
   if (!jd_text.trim()) return res.status(422).json({ detail: "Job description cannot be empty." });
 
-  try {
-    const raw  = await groqChat({ systemPrompt: QUESTION_SYSTEM_PROMPT, userPrompt: buildQuestionPrompt(jd_text), maxTokens: 4096, temperature: 0.6, apiKey: requestKey });
-    const data = JSON.parse(cleanJSON(raw));
+  const MAX_RETRIES = 3;
+  let lastError = null;
 
-    const easyRaw   = (data.easy   || []).slice(0, 5);
-    const mediumRaw = (data.medium || []).slice(0, 5);
-    const hardRaw   = (data.hard   || []).slice(0, 5);
-    const allWithAnswers = [...easyRaw, ...mediumRaw, ...hardRaw];
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      // Slightly raise temperature on retries to get a different response
+      const temperature = attempt === 1 ? 0.3 : 0.5;
+      const raw  = await groqChat({ systemPrompt: QUESTION_SYSTEM_PROMPT, userPrompt: buildQuestionPrompt(jd_text), maxTokens: 8000, temperature, apiKey: requestKey });
 
-    const missing = allWithAnswers.filter(q => !q.correct_answer).map(q => q.id || "?");
-    if (missing.length)
-      return res.status(500).json({ detail: `AI response missing correct_answer for question(s): ${missing.join(", ")}. Please retry.` });
+      let data;
+      try {
+        data = JSON.parse(cleanJSON(raw));
+      } catch (parseErr) {
+        console.warn(`[attempt ${attempt}] JSON parse failed: ${parseErr.message}`);
+        console.warn("Raw response snippet:", raw.slice(0, 300));
+        lastError = new Error(`JSON parse error: ${parseErr.message}`);
+        continue; // retry
+      }
 
-    const stripAnswers = (q) => { const c = { ...q }; delete c.correct_answer; delete c.model_answer; return c; };
+      const easyRaw   = (data.easy   || []).slice(0, 5);
+      const mediumRaw = (data.medium || []).slice(0, 5);
+      const hardRaw   = (data.hard   || []).slice(0, 5);
+      const allWithAnswers = [...easyRaw, ...mediumRaw, ...hardRaw];
 
-    return res.json({
-      questions:       allWithAnswers.map(stripAnswers),
-      evaluation_key:  allWithAnswers,
-      total_questions: allWithAnswers.length,
-      total_marks:     easyRaw.length * 1 + mediumRaw.length * 2 + hardRaw.length * 3,
-      scoring: {
-        easy:   { count: easyRaw.length,   points_each: 1, total: easyRaw.length   * 1 },
-        medium: { count: mediumRaw.length,  points_each: 2, total: mediumRaw.length * 2 },
-        hard:   { count: hardRaw.length,    points_each: 3, total: hardRaw.length   * 3, mcq: hardRaw.length },
-      },
-    });
-  } catch (e) {
-    console.error("Question generation error:", e.message);
-    return res.status(500).json({ detail: `Question generation failed: ${e.message}` });
+      if (allWithAnswers.length === 0) {
+        lastError = new Error("AI returned no questions. Please retry.");
+        continue;
+      }
+
+      const missing = allWithAnswers.filter(q => !q.correct_answer).map(q => q.id || "?");
+      if (missing.length) {
+        lastError = new Error(`AI response missing correct_answer for question(s): ${missing.join(", ")}. Retrying…`);
+        continue;
+      }
+
+      const stripAnswers = (q) => { const c = { ...q }; delete c.correct_answer; delete c.model_answer; return c; };
+
+      return res.json({
+        questions:       allWithAnswers.map(stripAnswers),
+        evaluation_key:  allWithAnswers,
+        total_questions: allWithAnswers.length,
+        total_marks:     easyRaw.length * 1 + mediumRaw.length * 2 + hardRaw.length * 3,
+        scoring: {
+          easy:   { count: easyRaw.length,   points_each: 1, total: easyRaw.length   * 1 },
+          medium: { count: mediumRaw.length,  points_each: 2, total: mediumRaw.length * 2 },
+          hard:   { count: hardRaw.length,    points_each: 3, total: hardRaw.length   * 3, mcq: hardRaw.length },
+        },
+      });
+
+    } catch (e) {
+      lastError = e;
+      console.warn(`[attempt ${attempt}] Question generation error: ${e.message}`);
+    }
   }
+
+  // All retries exhausted
+  console.error("Question generation failed after all retries:", lastError?.message);
+  return res.status(500).json({ detail: `Question generation failed after ${MAX_RETRIES} attempts: ${lastError?.message || "Unknown error"}. Please try again.` });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
