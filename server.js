@@ -1,16 +1,17 @@
 "use strict";
 
+require('dotenv').config();
+
 const express  = require("express");
 const path     = require("path");
 const multer   = require("multer");
 const pdfParse = require("pdf-parse");
-require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const app    = express();
 const PORT   = process.env.PORT || 8001;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-const GROQ_API_KEY = process.env.GROQ_API_KEY || "";
+const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const MODEL        = "llama-3.1-8b-instant";
 const MAX_CV_CHARS = 12000;
 

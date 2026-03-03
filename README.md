@@ -51,7 +51,7 @@ resume-screening-ai/
 ## Prerequisites
 
 - **Node.js 18+**
-- A **Groq API key** → [https://console.groq.com](https://console.groq.com)
+- A **Groq API key** → already configured in `server.js`
 
 ---
 
@@ -64,15 +64,7 @@ git clone <repository-url>
 cd resume-screening-ai
 ```
 
-### 2. Add your Groq API key
-
-Create `.env` in the project root:
-
-```env
-GROQ_API_KEY=your_groq_api_key_here
-```
-
-### 3. Install Node.js dependencies
+### 2. Install Node.js dependencies
 
 ```bash
 npm install
@@ -137,10 +129,7 @@ Candidates with a **Combined Score ≥ threshold** are shortlisted.
 
 ## Environment Variables
 
-| Variable | Required | Description |
-|---|---|---|
-| `GROQ_API_KEY` | ✅ Yes | Your Groq API key (in `.env`) |
-| `PORT` | No | Server port (default: `8001`) |
+No environment variables needed — the Groq API key is configured directly in `server.js`.
 
 An AI-powered resume screening system that combines large language model evaluation with traditional ATS keyword scoring to rank and shortlist candidates automatically.
 
