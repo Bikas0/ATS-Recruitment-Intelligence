@@ -1,0 +1,23 @@
+# CV Shortlisting Tool — Requirements
+# Install with: pip install -r requirements.txt
+
+# Environment variables
+python-dotenv>=1.0.0         # Load .env file into environment
+
+# AI / LLM
+groq>=0.9.0                  # Groq API client (fast LLM inference)
+
+# PDF Extraction
+pymupdf4llm>=0.0.17          # Markdown-quality PDF extraction (built on PyMuPDF)
+
+# Backend API
+fastapi>=0.111.0             # REST API framework
+uvicorn[standard]>=0.29.0    # ASGI server for FastAPI
+python-multipart>=0.0.9      # File upload support for FastAPI
+
+# Frontend
+streamlit>=1.35.0            # Web UI
+
+# Data & Output
+pandas>=2.0.0                # CSV generation and data manipulation
+requests>=2.31.0             # HTTP client (Streamlit → FastAPI)
